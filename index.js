@@ -131,7 +131,12 @@ const TASKS = [
   'ReCaptchaV3EnterpriseTaskProxyLess',
   'ReCaptchaV2Task',
   'ReCaptchaV2TaskProxyLess',
+  // Copied from the API's RECAPTCHA_V2_TASKS / TMPT_TASKS 2026-12-10; the v2 Enterprise pair
+  // and the tmpt Enterprise task had all shipped there without reaching this list.
+  'ReCaptchaV2EnterpriseTask',
+  'ReCaptchaV2EnterpriseTaskProxyLess',
   'TicketmasterTmptTask',
+  'TicketmasterTmptTaskEnterprise',
   'KasadaLogin',
   'KasadaReload',
   'EvaluateTask',
@@ -192,7 +197,16 @@ function evaluateBody(params) {
     phone_number: params.phone_number,
     queueId: params.queueId,
     eventId: params.eventId,
-    userAgent: params.userAgent || DEFAULT_USER_AGENT,
+    // The default UA is WITHHELD whenever Kasada is on — which is now the `undefined` case
+    // too, since the server defaults it on. The harvester picks the browser identity and the
+    // solver builds the reCAPTCHA to match, and that only happens while this field is absent:
+    // DEFAULT_USER_AGENT would pin an identity the harvester never used, and a Kasada token
+    // replayed under a different UA than harvested it is exactly what the check looks for. An
+    // explicit userAgent still wins, and the opt-out path keeps the old default exactly.
+    userAgent: params.userAgent || (params.kasada === false ? DEFAULT_USER_AGENT : undefined),
+    // Passed through as-is, `false` included: the server owns the default, so an opt-out that
+    // arrived as an absent field would read as the default and silently get a harvest.
+    kasada: params.kasada,
   };
 }
 
@@ -544,7 +558,16 @@ class KagedCapClient {
    * `action` is left undefined unless named (sending it overrides the host default), as are the
    * flow-specific fields (`phone_number`, `queueId`, `eventId`). `userAgent` defaults to
    * DEFAULT_USER_AGENT and selects the solver's device profile, not just a header.
-   * @param {{ url: string, proxy: string, action?: 'verify_phone'|'join_queue', phone_number?: string, queueId?: string, eventId?: string, userAgent?: string, deadlineMs?: number, pollIntervalMs?: number, signal?: AbortSignal, idempotencyKey?: string }} params
+   *
+   * A Kasada token is presented on the EPSF post by default (`kasada` omitted) — the endpoint
+   * sits behind Kasada, and the harvest is billed to us rather than to you. Omitted and `true`
+   * differ on failure: omitted falls back to a tokenless solve, `true` fails the solve, and
+   * `false` skips the harvest for a ~3s evaluate. Whenever it is on it TAKES OVER the browser
+   * identity unless you pin `userAgent` (the harvester chooses it and the solver matches, so
+   * the token and the fingerprint come from the same machine). Measured over 48h to
+   * 2026-12-03: a harvest is p50 ~16s / p95 ~55s against a ~3s evaluate, 62.8% succeeded. The
+   * gateway's 55s dispatch budget is the ceiling, so raising `deadlineMs` will not rescue one.
+   * @param {{ url: string, proxy: string, action?: 'verify_phone'|'join_queue', phone_number?: string, queueId?: string, eventId?: string, userAgent?: string, kasada?: boolean, deadlineMs?: number, pollIntervalMs?: number, signal?: AbortSignal, idempotencyKey?: string }} params
    */
   async evaluate(params) {
     return this._solveAsync(evaluateBody(params), {

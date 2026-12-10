@@ -224,6 +224,47 @@ const { token, decision } = await kc.evaluate({
 Pass `action: 'verify_phone' | 'join_queue'` only to override that host default — leaving it off
 is what keeps it. For a join_queue evaluate, pass `queueId` / `eventId` instead of `phone_number`.
 
+### Kasada — on by default
+
+Ticketmaster's EPSF endpoint sits behind Kasada, so an evaluate harvests a Kasada token and
+presents it on the EPSF post unless you say otherwise. The harvest is billed to **us** — you pay
+for the evaluate alone.
+
+```js
+// Default: a token is harvested first, and the solve runs as the browser that harvested it.
+const { token, decision } = await kc.evaluate({
+  url: 'https://auth.ticketmaster.com/…',
+  proxy: 'http://user:pass@1.2.3.4:8080',
+});
+
+// Opt out for the old ~3s path.
+await kc.evaluate({ url, proxy, kasada: false });
+```
+
+There are three states, not two — and omitting `kasada` is not the same as `true`:
+
+| `kasada` | harvests? | if the harvest fails |
+|---|---|---|
+| omitted (default) | yes | falls back to a tokenless solve, reported in `note` |
+| `true` | yes | **fails the solve** |
+| `false` | no | — |
+
+Use `true` when a tokenless result is worthless to you: a solve that quietly omitted the token
+bills as a pass and is then refused by APS, where the cause is invisible. The default's fallback
+exists so that having this on cannot turn a solve that would have worked into a failure.
+
+**It takes over the browser identity.** Whenever Kasada is on and you have not passed
+`userAgent`, the SDK omits it entirely — the harvester picks its own browser and the solver
+builds the reCAPTCHA to match it, so the token and the fingerprint presenting it are earned by
+the same machine. A Kasada token replayed under a different user-agent than harvested it is the
+self-contradiction the check looks for. Pass `userAgent` only if your own request will replay
+that exact UA. On the `kasada: false` path the SDK still sends `DEFAULT_USER_AGENT`, as before.
+
+**It is much slower.** Measured over the 48h to 2026-12-03: a harvest is p50 ~16s and p95 ~55s
+against an evaluate that is ~3s by itself, and 62.8% succeeded. The gateway's own 55s dispatch
+budget is the ceiling here, not `deadlineMs`, so raising `deadlineMs` does not rescue a slow
+harvest.
+
 ## Errors
 
 Failures throw `KagedCapError` with `.status`, `.code`, `.message`, and `.requestId` when the

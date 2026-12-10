@@ -5,7 +5,14 @@ export type Task =
   | 'ReCaptchaV3EnterpriseTaskProxyLess'
   | 'ReCaptchaV2Task'
   | 'ReCaptchaV2TaskProxyLess'
+  // These two shipped in the API's RECAPTCHA_V2_TASKS and were never copied here, so a
+  // TypeScript caller could not name them. Added 2026-12-10.
+  | 'ReCaptchaV2EnterpriseTask'
+  | 'ReCaptchaV2EnterpriseTaskProxyLess'
   | 'TicketmasterTmptTask'
+  /** Same solve and exchange as TicketmasterTmptTask, then proves the cookie against your
+   *  own url and re-solves on our egress if the edge refuses it. Billed as its own SKU. */
+  | 'TicketmasterTmptTaskEnterprise'
   | 'KasadaLogin'
   | 'KasadaReload'
   | 'EvaluateTask';
@@ -195,8 +202,36 @@ export interface EvaluateParams extends AsyncWaitOptions {
   queueId?: string;
   /** join_queue only. */
   eventId?: string;
-  /** Selects the solver's device profile, not just a header. Omit it and `DEFAULT_USER_AGENT` is sent. */
+  /**
+   * Selects the solver's device profile, not just a header. Sent as `DEFAULT_USER_AGENT` only
+   * on the `kasada: false` path — whenever Kasada is on, omitting this is what lets the
+   * harvester's own identity through. See {@link EvaluateParams.kasada}.
+   */
   userAgent?: string;
+  /**
+   * Whether to present a Kasada token on the EPSF post. **On when omitted** — the endpoint
+   * sits behind Kasada, so a token is the normal path. The harvest is run for you and billed
+   * to us, not to your account: you pay for the evaluate alone.
+   *
+   * Omitted and `true` are not the same, and the difference is what happens when the harvest
+   * fails:
+   * - omitted — on, and a failed harvest falls back to a tokenless solve with a note, so
+   *   turning it on cannot make a solve that would have worked fail.
+   * - `true` — on, and a failed harvest fails the solve. Use it when a tokenless result is
+   *   worthless to you: a solve that quietly omitted the token bills as a pass and is then
+   *   refused by APS, where the cause is invisible.
+   * - `false` — off, for a ~3s evaluate instead of a token.
+   *
+   * Whenever it is on it TAKES OVER the browser identity unless you pin `userAgent`: the
+   * harvester picks its own browser and the solver builds the reCAPTCHA to match, so the token
+   * and the fingerprint presenting it are earned by the same machine. A Kasada token replayed
+   * under a different UA than harvested it is the self-contradiction the check looks for.
+   *
+   * Much slower. Measured over 48h to 2026-12-03: a harvest is p50 ~16s and p95 ~55s against a
+   * ~3s evaluate, and 62.8% succeeded. The gateway's own 55s dispatch budget is the ceiling,
+   * so a larger `deadlineMs` does not rescue a slow harvest.
+   */
+  kasada?: boolean;
   /** Sent as `Idempotency-Key` on the submit and every retry of it; generated per call when omitted. */
   idempotencyKey?: string;
 }
